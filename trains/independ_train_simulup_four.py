@@ -1,0 +1,154 @@
+import torch
+import torch.nn.functional as F
+import copy
+class IndependTrain :
+    def __init__(self):
+        pass
+
+    def train(self,parser_dict):
+        epochs= parser_dict["epochs"]
+        model=parser_dict["model"]
+        optimizer=parser_dict["optimizer"]
+        cora_a=parser_dict["cora_a"]
+        cora_b=parser_dict["cora_b"]
+        cora_c=parser_dict["cora_c"]
+        cora_d=parser_dict["cora_d"]
+        train_masks=parser_dict["train_masks"]
+        #test_masks=parser_dict["test_masks"]
+        val_masks = parser_dict["val_masks"]
+        pseudo_masks = parser_dict["pseudo_masks"]
+        test_masks = parser_dict["test_masks"]
+        whole_masks=parser_dict["whole_masks"]
+        quit_masks=parser_dict["quit_masks"]
+        right_masks=parser_dict["right_masks"]
+        cheat_turn = parser_dict["cheat_turn"]
+        cheat_epoch = parser_dict["cheat_epoch"]
+
+        #val_masks= test_masks
+
+        cheat_best=0
+        cheat_state=None
+       
+        val_state=None
+        val_masks = pseudo_masks
+
+        #预训练a
+        for epoch in range(epochs):
+            optimizer.zero_grad()
+    
+            out = model(cora_a)
+            loss_a = F.nll_loss(out[train_masks], cora_a.y[train_masks])
+            out = model(cora_b)
+            loss_b = F.nll_loss(out[train_masks], cora_b.y[train_masks])
+            out = model(cora_c)
+            loss_c = F.nll_loss(out[train_masks], cora_c.y[train_masks])
+            out = model(cora_d)
+            loss_d = F.nll_loss(out[train_masks], cora_d.y[train_masks])
+            loss= (loss_a+loss_b+loss_c+loss_d)/4
+
+            loss.backward()
+            optimizer.step()
+
+            
+            if((epoch + 1)% 1 == 0):
+                model.eval()
+                _, pred = model(cora_a).max(dim=1)
+                cheat_correct=int(pred[val_masks].eq(cora_a.y[val_masks]).sum().item())
+                cheat_acc_a = cheat_correct / len(cora_a.y[val_masks])
+
+                _, pred = model(cora_b).max(dim=1)
+                cheat_correct=int(pred[val_masks].eq(cora_b.y[val_masks]).sum().item())
+                cheat_acc_b = cheat_correct / len(cora_b.y[val_masks])
+
+                _, pred = model(cora_c).max(dim=1)
+                cheat_correct=int(pred[val_masks].eq(cora_c.y[val_masks]).sum().item())
+                cheat_acc_c = cheat_correct / len(cora_c.y[val_masks])
+
+                _, pred = model(cora_d).max(dim=1)
+                cheat_correct=int(pred[val_masks].eq(cora_d.y[val_masks]).sum().item())
+                cheat_acc_d = cheat_correct / len(cora_d.y[val_masks])
+
+                cheat_acc = (cheat_acc_a+cheat_acc_b+cheat_acc_c+cheat_acc_d)/4
+
+                if cheat_acc > cheat_best:
+                    cheat_best=cheat_acc
+                    cheat_state = dict([('model',copy.deepcopy(model.state_dict())),
+                                     ('optim',copy.deepcopy(optimizer.state_dict()))])
+                model.train()
+        # state = dict([('model',copy.deepcopy(model.state_dict())),
+        #                                 ('optim',copy.deepcopy(optimizer.state_dict()))])
+     
+        #return state ,cheat_state
+        #伪标签迭代
+
+        
+        for i in range(cheat_turn):
+            #获得伪标签
+            model.load_state_dict(cheat_state["model"])
+            model.eval()
+            _, cur_labels_a = model(cora_a).max(dim=1)
+            _, cur_labels_b = model(cora_b).max(dim=1)
+            _, cur_labels_c = model(cora_c).max(dim=1)
+            _, cur_labels_d = model(cora_d).max(dim=1)
+
+            #教师强制训练集
+            for i in range(len(train_masks)):
+                if train_masks[i] == True:
+                    cur_labels_a[i]=cora_a.y[i]
+                    cur_labels_b[i]=cora_b.y[i]
+                    cur_labels_c[i]=cora_c.y[i]
+                    cur_labels_d[i]=cora_d.y[i]
+
+            model.train()
+            #只学相同的
+            for i in range(len(whole_masks)):
+                if whole_masks[i] == True:
+                    if cur_labels_a[i]+1 == cur_labels_b[i] and cur_labels_a[i]+2 == cur_labels_c[i] and cur_labels_a[i]+3 == cur_labels_d[i]:
+                        right_masks[i]= True
+                    else:
+                        right_masks[i] = False
+
+            for epoch in range(cheat_epoch):
+                optimizer.zero_grad()
+
+                out = model(cora_a)
+                loss_a = F.nll_loss(out[right_masks], cur_labels_a[right_masks])
+                out = model(cora_b)
+                loss_b = F.nll_loss(out[right_masks], cur_labels_b[right_masks])
+                out = model(cora_c)
+                loss_c = F.nll_loss(out[right_masks], cur_labels_c[right_masks])
+                out = model(cora_d)
+                loss_d = F.nll_loss(out[right_masks], cur_labels_d[right_masks])
+                loss= (loss_a+loss_b+loss_c+loss_d)/4
+
+                loss.backward()
+                optimizer.step()
+                if((epoch + 1)% 1 == 0):
+                    model.eval()
+                    _, pred = model(cora_a).max(dim=1)
+                    cheat_correct=int(pred[val_masks].eq(cora_a.y[val_masks]).sum().item())
+                    cheat_acc_a = cheat_correct / len(cora_a.y[val_masks])
+                    _, pred = model(cora_b).max(dim=1)
+                    cheat_correct=int(pred[val_masks].eq(cora_b.y[val_masks]).sum().item())
+                    cheat_acc_b = cheat_correct / len(cora_b.y[val_masks])
+                    _, pred = model(cora_c).max(dim=1)
+                    cheat_correct=int(pred[val_masks].eq(cora_c.y[val_masks]).sum().item())
+                    cheat_acc_c = cheat_correct / len(cora_c.y[val_masks])
+                    _, pred = model(cora_d).max(dim=1)
+                    cheat_correct=int(pred[val_masks].eq(cora_d.y[val_masks]).sum().item())
+                    cheat_acc_d = cheat_correct / len(cora_d.y[val_masks])
+
+                    cheat_acc = (cheat_acc_a+cheat_acc_b+cheat_acc_c+cheat_acc_d)/4
+                    
+                    if cheat_acc > cheat_best:
+                        cheat_best=cheat_acc
+                        cheat_state = dict([('model',copy.deepcopy(model.state_dict())),
+                                        ('optim',copy.deepcopy(optimizer.state_dict()))])
+                    model.train()
+            
+
+
+        state = dict([('model',copy.deepcopy(model.state_dict())),
+                                         ('optim',copy.deepcopy(optimizer.state_dict()))])
+        return state,cheat_state
+
