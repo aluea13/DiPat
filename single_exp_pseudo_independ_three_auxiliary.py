@@ -173,7 +173,7 @@ process_syn=[]
 process_cf=[]
 process_cf_ct=[]
 
-seed_nb=10
+seed_nb=100
 for i in range(seed_nb):
     cur_seed=origin_seed+i
     seedSetting(cur_seed)
